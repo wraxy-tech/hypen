@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.hypen.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["InGameHudMixin", "OverlayMixin", "GameRendererMixin", "OptionAccessor", "NameMixin", "TabMixin", "TitleMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
