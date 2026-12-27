@@ -1,184 +1,107 @@
 package dev.hypen;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
-import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.render.*;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.entity.Entity;
+import net.minecraft.client.gui.DrawContext;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
-import org.joml.Matrix4f;
+import org.joml.Vector4f;
 
 public class Esp extends Module {
     public static boolean walls = true;
-    public boolean playersOnly = true;
-    public double maxDistance = 128.0; // Görünür kalacağı maksimum mesafe (blok)
-
-    public float red = 1.0f;
-    public float green = 0.25f;
-    public float blue = 0.25f;
-    public float fillAlpha = 0.18f;
-    public float outlineAlpha = 0.95f;
+    public static float fov = 70.0f;
+    public double maxDistance = 128.0;
 
     public Esp() {
-        super("esp");
+        super(
+                "esp",
+                "ESP",
+                "Oyuncularin konumunu ve yonunu gosterir.",
+                client -> client.world != null ? String.valueOf(countTargets(client)) : "0"
+        );
     }
 
-    public void init() {
-        WorldRenderEvents.AFTER_ENTITIES.register(this::onWorldRender);
-    }
-
-    private void onWorldRender(WorldRenderContext context) {
-        if (!this.enabled) return;
+    public static void render(DrawContext ctx, float tickDelta) {
+        Module mod = Modules.ALL.get("esp");
+        if (!(mod instanceof Esp esp) || !esp.enabled) return;
 
         MinecraftClient client = MinecraftClient.getInstance();
         if (client.world == null || client.player == null) return;
 
-        MatrixStack matrices = context.matrixStack();
-        if (matrices == null) return;
+        int width = client.getWindow().getScaledWidth();
+        int height = client.getWindow().getScaledHeight();
+        Vec3d camPos = client.gameRenderer.getCamera().getPos();
 
-        float tickDelta = context.tickCounter().getTickDelta(true);
-        Vec3d camPos = context.camera().getPos();
+        float yaw = MathHelper.lerp(tickDelta, client.player.prevYaw, client.player.getYaw());
+        float pitch = MathHelper.lerp(tickDelta, client.player.prevPitch, client.player.getPitch());
 
-        matrices.push();
-        matrices.translate(-camPos.x, -camPos.y, -camPos.z);
+        for (PlayerEntity player : client.world.getPlayers()) {
+            if (player == client.player || !player.isAlive() || player.isRemoved()) continue;
+            double distSq = client.player.squaredDistanceTo(player);
+            if (distSq > esp.maxDistance * esp.maxDistance) continue;
 
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.disableCull();
+            double x = MathHelper.lerp(tickDelta, player.lastRenderX, player.getX()) - camPos.x;
+            double y = MathHelper.lerp(tickDelta, player.lastRenderY, player.getY()) + player.getHeight() * 0.5 - camPos.y;
+            double z = MathHelper.lerp(tickDelta, player.lastRenderZ, player.getZ()) - camPos.z;
 
-        if (walls) {
-            RenderSystem.disableDepthTest();
-        } else {
-            RenderSystem.enableDepthTest();
+            Vector4f screen = projectToScreen(x, y, z, yaw, pitch, fov, width, height);
+            if (screen != null && screen.w > 0 && screen.x >= 0 && screen.x <= width && screen.y >= 0 && screen.y <= height) {
+                int sx = Math.round(screen.x);
+                int sy = Math.round(screen.y);
+                ctx.fill(sx - 8, sy - 14, sx + 8, sy + 14, 0x90FF3B3B);
+                int dist = (int) Math.sqrt(distSq);
+                ctx.drawCenteredTextWithShadow(client.textRenderer, player.getName().getString() + " [" + dist + "m]", sx, sy - 24, 0xFFFFFFFF);
+            } else {
+                double angle = Math.atan2(z, x) - Math.toRadians(yaw + 90.0);
+                int cx = width / 2 + (int) (Math.cos(angle) * (width * 0.35));
+                int cy = height / 2 + (int) (Math.sin(angle) * (height * 0.35));
+                cx = MathHelper.clamp(cx, 16, width - 16);
+                cy = MathHelper.clamp(cy, 16, height - 16);
+                ctx.fill(cx - 4, cy - 4, cx + 4, cy + 4, 0xE0FF5555);
+            }
         }
+    }
 
-        // Kamera açısına veya frustum'a göre filtreleme yapmadan yüklü varlıkları çizer
-        for (Entity entity : client.world.getEntities()) {
-            if (!shouldRender(client, entity)) continue;
+    public static void hitGuide(DrawContext ctx) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null || client.player == null) return;
+        int cx = client.getWindow().getScaledWidth() / 2;
+        int cy = client.getWindow().getScaledHeight() / 2;
+        ctx.fill(cx - 1, cy - 6, cx + 1, cy - 2, 0x80FFFFFF);
+        ctx.fill(cx - 1, cy + 2, cx + 1, cy + 6, 0x80FFFFFF);
+    }
 
-            Box box = getInterpolatedBox(entity, tickDelta);
-            drawBox(matrices, box);
+    private static Vector4f projectToScreen(double dx, double dy, double dz, float yawDeg, float pitchDeg, float fovDeg, int width, int height) {
+        double yawRad = Math.toRadians(-yawDeg);
+        double pitchRad = Math.toRadians(-pitchDeg);
+
+        double cosYaw = Math.cos(yawRad);
+        double sinYaw = Math.sin(yawRad);
+        double rx = dx * cosYaw - dz * sinYaw;
+        double rz = dx * sinYaw + dz * cosYaw;
+
+        double cosPitch = Math.cos(pitchRad);
+        double sinPitch = Math.sin(pitchRad);
+        double ry = dy * cosPitch - rz * sinPitch;
+        double finalZ = dy * sinPitch + rz * cosPitch;
+
+        if (finalZ <= 0.05) return null;
+
+        double scale = 1.0 / Math.tan(Math.toRadians(fovDeg * 0.5));
+        double aspect = (double) width / Math.max(1, height);
+        double ndcX = (rx * scale / aspect) / finalZ;
+        double ndcY = (ry * scale) / finalZ;
+
+        float sx = (float) ((ndcX * 0.5 + 0.5) * width);
+        float sy = (float) ((-ndcY * 0.5 + 0.5) * height);
+        return new Vector4f(sx, sy, (float) finalZ, (float) finalZ);
+    }
+
+    private static int countTargets(MinecraftClient client) {
+        int count = 0;
+        for (PlayerEntity p : client.world.getPlayers()) {
+            if (p != client.player && p.isAlive()) count++;
         }
-
-        RenderSystem.enableDepthTest();
-        RenderSystem.enableCull();
-        RenderSystem.disableBlend();
-        matrices.pop();
-    }
-
-    private boolean shouldRender(MinecraftClient client, Entity entity) {
-        if (entity == client.player || !entity.isAlive() || entity.isRemoved()) {
-            return false;
-        }
-        if (client.player.squaredDistanceTo(entity) > maxDistance * maxDistance) {
-            return false;
-        }
-        if (playersOnly) {
-            return entity instanceof PlayerEntity;
-        }
-        return true;
-    }
-
-    private Box getInterpolatedBox(Entity entity, float tickDelta) {
-        double x = MathHelper.lerp(tickDelta, entity.lastRenderX, entity.getX());
-        double y = MathHelper.lerp(tickDelta, entity.lastRenderY, entity.getY());
-        double z = MathHelper.lerp(tickDelta, entity.lastRenderZ, entity.getZ());
-
-        Box raw = entity.getBoundingBox();
-        double halfW = raw.getLengthX() * 0.5;
-        double halfD = raw.getLengthZ() * 0.5;
-        double height = raw.getLengthY();
-
-        return new Box(x - halfW, y, z - halfD, x + halfW, y + height, z + halfD);
-    }
-
-    private void drawBox(MatrixStack matrices, Box box) {
-        Matrix4f matrix = matrices.peek().getPositionMatrix();
-        Tessellator tessellator = Tessellator.getInstance();
-
-        float minX = (float) box.minX;
-        float minY = (float) box.minY;
-        float minZ = (float) box.minZ;
-        float maxX = (float) box.maxX;
-        float maxY = (float) box.maxY;
-        float maxZ = (float) box.maxZ;
-
-        RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-        BufferBuilder fill = tessellator.begin(VertexFormat.DrawMode.QUADS, VertexFormats.POSITION_COLOR);
-        putQuadVertices(fill, matrix, minX, minY, minZ, maxX, maxY, maxZ, red, green, blue, fillAlpha);
-        BufferRenderer.drawWithGlobalProgram(fill.end());
-
-        RenderSystem.setShader(GameRenderer::getPositionColorProgram);
-        BufferBuilder lines = tessellator.begin(VertexFormat.DrawMode.DEBUG_LINES, VertexFormats.POSITION_COLOR);
-        putOutlineVertices(lines, matrix, minX, minY, minZ, maxX, maxY, maxZ, red, green, blue, outlineAlpha);
-        BufferRenderer.drawWithGlobalProgram(lines.end());
-    }
-
-    private void putQuadVertices(BufferBuilder buf, Matrix4f m,
-                                 float x1, float y1, float z1,
-                                 float x2, float y2, float z2,
-                                 float r, float g, float b, float a) {
-        buf.vertex(m, x1, y1, z1).color(r, g, b, a);
-        buf.vertex(m, x2, y1, z1).color(r, g, b, a);
-        buf.vertex(m, x2, y1, z2).color(r, g, b, a);
-        buf.vertex(m, x1, y1, z2).color(r, g, b, a);
-
-        buf.vertex(m, x1, y2, z1).color(r, g, b, a);
-        buf.vertex(m, x1, y2, z2).color(r, g, b, a);
-        buf.vertex(m, x2, y2, z2).color(r, g, b, a);
-        buf.vertex(m, x2, y2, z1).color(r, g, b, a);
-
-        buf.vertex(m, x1, y1, z1).color(r, g, b, a);
-        buf.vertex(m, x1, y2, z1).color(r, g, b, a);
-        buf.vertex(m, x2, y2, z1).color(r, g, b, a);
-        buf.vertex(m, x2, y1, z1).color(r, g, b, a);
-
-        buf.vertex(m, x2, y1, z2).color(r, g, b, a);
-        buf.vertex(m, x2, y2, z2).color(r, g, b, a);
-        buf.vertex(m, x1, y2, z2).color(r, g, b, a);
-        buf.vertex(m, x1, y1, z2).color(r, g, b, a);
-
-        buf.vertex(m, x1, y1, z2).color(r, g, b, a);
-        buf.vertex(m, x1, y2, z2).color(r, g, b, a);
-        buf.vertex(m, x1, y2, z1).color(r, g, b, a);
-        buf.vertex(m, x1, y1, z1).color(r, g, b, a);
-
-        buf.vertex(m, x2, y1, z1).color(r, g, b, a);
-        buf.vertex(m, x2, y2, z1).color(r, g, b, a);
-        buf.vertex(m, x2, y2, z2).color(r, g, b, a);
-        buf.vertex(m, x2, y1, z2).color(r, g, b, a);
-    }
-
-    private void putOutlineVertices(BufferBuilder buf, Matrix4f m,
-                                    float x1, float y1, float z1,
-                                    float x2, float y2, float z2,
-                                    float r, float g, float b, float a) {
-        line(buf, m, x1, y1, z1, x2, y1, z1, r, g, b, a);
-        line(buf, m, x2, y1, z1, x2, y1, z2, r, g, b, a);
-        line(buf, m, x2, y1, z2, x1, y1, z2, r, g, b, a);
-        line(buf, m, x1, y1, z2, x1, y1, z1, r, g, b, a);
-
-        line(buf, m, x1, y2, z1, x2, y2, z1, r, g, b, a);
-        line(buf, m, x2, y2, z1, x2, y2, z2, r, g, b, a);
-        line(buf, m, x2, y2, z2, x1, y2, z2, r, g, b, a);
-        line(buf, m, x1, y2, z2, x1, y2, z1, r, g, b, a);
-
-        line(buf, m, x1, y1, z1, x1, y2, z1, r, g, b, a);
-        line(buf, m, x2, y1, z1, x2, y2, z1, r, g, b, a);
-        line(buf, m, x2, y1, z2, x2, y2, z2, r, g, b, a);
-        line(buf, m, x1, y1, z2, x1, y2, z2, r, g, b, a);
-    }
-
-    private void line(BufferBuilder buf, Matrix4f m,
-                      float x1, float y1, float z1,
-                      float x2, float y2, float z2,
-                      float r, float g, float b, float a) {
-        buf.vertex(m, x1, y1, z1).color(r, g, b, a);
-        buf.vertex(m, x2, y2, z2).color(r, g, b, a);
+        return count;
     }
 }
