@@ -53,6 +53,7 @@ public final class Hud {
         MinecraftClient c = MinecraftClient.getInstance();
         if (c.player == null || c.world == null || (c.options.hudHidden && !editing)) return;
         pollMouse(c);
+        int sw = ctx.getScaledWindowWidth(), sh = ctx.getScaledWindowHeight();
         if (Modules.on("lowhealth") && c.player.getHealth() <= Theme.HEALTHS[Theme.health] && !c.player.isCreative()) {
             ctx.fillGradient(0, 0, sw, sh / 4, 0x70FF0000, 0x00FF0000);
             ctx.fillGradient(0, sh - sh / 4, sw, sh, 0x00FF0000, 0x70FF0000);
