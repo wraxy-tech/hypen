@@ -1,6 +1,5 @@
 package dev.hypen;
 
-import java.util.function.Function;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
@@ -18,7 +17,6 @@ public class AutoTotem extends Module {
 
     private State state = State.IDLE;
     private int waitTicks = 0;
-    private int targetSlot = -1;
     private boolean openedByMod = false;
 
     public int openDelay = 1;
@@ -30,15 +28,13 @@ public class AutoTotem extends Module {
                 "autototem",
                 "Auto Totem",
                 "Envanteri acip offhand'e totem koyar.",
-                client -> client.player != null
-                        ? String.valueOf(countTotems(client))
-                        : "0"
+                client -> client.player != null ? String.valueOf(countTotems(client)) : "0"
         );
     }
 
     public void onTick(MinecraftClient client) {
         if (!this.enabled || client.player == null || client.interactionManager == null) {
-            reset(client);
+            reset();
             return;
         }
 
@@ -52,10 +48,7 @@ public class AutoTotem extends Module {
 
         switch (state) {
             case IDLE -> {
-                if (!needsTotem) return;
-
-                targetSlot = findTotemSlot(client);
-                if (targetSlot == -1) return;
+                if (!needsTotem || findTotemSlot(client) == -1) return;
 
                 if (!(client.currentScreen instanceof InventoryScreen)) {
                     client.setScreen(new InventoryScreen(client.player));
@@ -70,7 +63,7 @@ public class AutoTotem extends Module {
 
             case WAIT_OPEN -> {
                 if (!(client.currentScreen instanceof HandledScreen<?>)) {
-                    reset(client);
+                    reset();
                     return;
                 }
                 state = State.SWAP;
@@ -78,7 +71,7 @@ public class AutoTotem extends Module {
 
             case SWAP -> {
                 if (!(client.currentScreen instanceof HandledScreen<?> screen)) {
-                    reset(client);
+                    reset();
                     return;
                 }
 
@@ -88,14 +81,19 @@ public class AutoTotem extends Module {
                     return;
                 }
 
-                int syncId = screen.getScreenHandler().syncId;
-                client.interactionManager.clickSlot(syncId, slotToUse, 40, SlotActionType.SWAP, client.player);
+                client.interactionManager.clickSlot(
+                        screen.getScreenHandler().syncId,
+                        slotToUse,
+                        40,
+                        SlotActionType.SWAP,
+                        client.player
+                );
 
                 if (closeAfterSwap && openedByMod) {
                     state = State.WAIT_CLOSE;
                     waitTicks = Math.max(1, closeDelay);
                 } else {
-                    reset(client);
+                    reset();
                 }
             }
 
@@ -103,7 +101,7 @@ public class AutoTotem extends Module {
                 if (openedByMod && client.currentScreen instanceof InventoryScreen) {
                     client.setScreen(null);
                 }
-                reset(client);
+                reset();
             }
         }
     }
@@ -112,13 +110,12 @@ public class AutoTotem extends Module {
         if (closeAfterSwap && openedByMod && client.currentScreen instanceof InventoryScreen) {
             client.setScreen(null);
         }
-        reset(client);
+        reset();
     }
 
-    private void reset(MinecraftClient client) {
+    private void reset() {
         state = State.IDLE;
         waitTicks = 0;
-        targetSlot = -1;
         openedByMod = false;
     }
 
