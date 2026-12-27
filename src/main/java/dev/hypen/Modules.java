@@ -8,10 +8,6 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.util.hit.HitResult;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.world.LightType;
 
 public final class Modules {
     public static final Map<String, Module> ALL = new LinkedHashMap<>();
@@ -145,6 +141,7 @@ public final class Modules {
         add("Animasyon", "animchat", "Sohbet Animasyonu", null);
         add("Animasyon", "animtab", "Tab Animasyonu", null);
         add("Animasyon", "animmenu", "Menü Animasyonu", null);
+        add("Animasyon", "animswitch", "Geçiş Animasyonu", null);
 
         add("Kozmetik", "cape", "Pelerin", null);
         add("Kozmetik", "wings", "Kanat", null);
