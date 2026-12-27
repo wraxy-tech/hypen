@@ -1,17 +1,130 @@
 package dev.hypen;
 
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
+import net.minecraft.client.gui.screen.ingame.InventoryScreen;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.screen.slot.SlotActionType;
 
-public final class SinglePlayer {
-    private SinglePlayer() {}
-
-    // Tek oyunculu zorunluluğu kaldırıldı; tek ve çok oyunculuda oyuncu varsa aktif kabul edilir
-    public static boolean active() {
-        MinecraftClient c = MinecraftClient.getInstance();
-        return c != null && c.player != null;
+public class AutoTotem extends Module {
+    private enum State {
+        IDLE,
+        WAIT_OPEN,
+        SWAP,
+        WAIT_CLOSE
     }
 
-    public static void autoTotem(MinecraftClient c) {
-        InventoryHelper.autoTotem(c);
+    private State state = State.IDLE;
+    private int waitTicks = 0;
+    private int targetSlot = -1;
+    private boolean openedByMod = false;
+
+    // İsteğe bağlı ayarlar (mevcut ayar sisteminize bağlayabilirsiniz)
+    public int openDelay = 1;
+    public int closeDelay = 1;
+    public boolean closeAfterSwap = true;
+
+    public AutoTotem() {
+        super("autototem"); // Config.java / Modules.ALL ile aynı ID olmalı
+    }
+
+    public void onTick(MinecraftClient client) {
+        if (!this.enabled || client.player == null || client.interactionManager == null) {
+            reset(client);
+            return;
+        }
+
+        if (waitTicks > 0) {
+            waitTicks--;
+            return;
+        }
+
+        ItemStack offhand = client.player.getOffHandStack();
+        boolean needsTotem = offhand.isEmpty() || !offhand.isOf(Items.TOTEM_OF_UNDYING);
+
+        switch (state) {
+            case IDLE -> {
+                if (!needsTotem) return;
+
+                targetSlot = findTotemSlot(client);
+                if (targetSlot == -1) return;
+
+                if (!(client.currentScreen instanceof InventoryScreen)) {
+                    client.setScreen(new InventoryScreen(client.player));
+                    openedByMod = true;
+                    state = State.WAIT_OPEN;
+                    waitTicks = Math.max(1, openDelay);
+                } else {
+                    openedByMod = false;
+                    state = State.SWAP;
+                }
+            }
+
+            case WAIT_OPEN -> {
+                if (!(client.currentScreen instanceof HandledScreen<?>)) {
+                    reset(client);
+                    return;
+                }
+                state = State.SWAP;
+            }
+
+            case SWAP -> {
+                if (!(client.currentScreen instanceof HandledScreen<?> screen)) {
+                    reset(client);
+                    return;
+                }
+
+                // Envanter slotu geçerli mi tekrar kontrol et
+                int slotToUse = findTotemSlot(client);
+                if (slotToUse == -1) {
+                    finishOrClose(client);
+                    return;
+                }
+
+                int syncId = screen.getScreenHandler().syncId;
+                // Offhand swap (button 40) ile totemi doğrudan offhand'e alır
+                client.interactionManager.clickSlot(syncId, slotToUse, 40, SlotActionType.SWAP, client.player);
+
+                if (closeAfterSwap && openedByMod) {
+                    state = State.WAIT_CLOSE;
+                    waitTicks = Math.max(1, closeDelay);
+                } else {
+                    reset(client);
+                }
+            }
+
+            case WAIT_CLOSE -> {
+                if (openedByMod && client.currentScreen instanceof InventoryScreen) {
+                    client.setScreen(null);
+                }
+                reset(client);
+            }
+        }
+    }
+
+    private void finishOrClose(MinecraftClient client) {
+        if (closeAfterSwap && openedByMod && client.currentScreen instanceof InventoryScreen) {
+            client.setScreen(null);
+        }
+        reset(client);
+    }
+
+    private void reset(MinecraftClient client) {
+        state = State.IDLE;
+        waitTicks = 0;
+        targetSlot = -1;
+        openedByMod = false;
+    }
+
+    private int findTotemSlot(MinecraftClient client) {
+        // PlayerScreenHandler üzerinde 0-8 hotbar, 9-35 ana envanterdir
+        for (int i = 9; i <= 44; i++) {
+            ItemStack stack = client.player.playerScreenHandler.getSlot(i).getStack();
+            if (!stack.isEmpty() && stack.isOf(Items.TOTEM_OF_UNDYING)) {
+                return i;
+            }
+        }
+        return -1;
     }
 }
