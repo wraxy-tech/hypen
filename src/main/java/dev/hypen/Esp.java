@@ -30,10 +30,10 @@ public class Esp extends Module {
 
         int width = client.getWindow().getScaledWidth();
         int height = client.getWindow().getScaledHeight();
-        Vec3d camPos = client.gameRenderer.getCamera().getPos();
+        Vec3d camPos = client.gameRenderer.getCamera().getCameraPos();
 
-        float yaw = MathHelper.lerp(tickDelta, client.player.prevYaw, client.player.getYaw());
-        float pitch = MathHelper.lerp(tickDelta, client.player.prevPitch, client.player.getPitch());
+        float yaw = client.player.getYaw();
+        float pitch = client.player.getPitch();
 
         for (PlayerEntity player : client.world.getPlayers()) {
             if (player == client.player || !player.isAlive() || player.isRemoved()) continue;
