@@ -1,6 +1,7 @@
 package dev.hypen;
 
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.nio.file.*;
@@ -12,20 +13,34 @@ public final class Config {
     /** Sunucuda bu hesabın sana ait olduğunu gösteren gizli anahtar. */
     public static String token = java.util.UUID.randomUUID().toString();
 
+    private static final String[] DEFAULT_ENABLED = {
+            "fps", "cps", "coords", "keys", "armor", "potions", "zoom", "badge", "background",
+            "animzoom", "animchat", "animtab", "animmenu", "animswitch", "watermark", "buttons", "customtitle", "customesc"
+    };
+
     public static void load() {
-        // Varsayılan açıklar
-        for (String id : new String[]{"fps", "cps", "coords", "keys", "armor", "potions", "zoom", "badge", "background",
-                "animzoom", "animchat", "animtab", "animmenu", "animswitch", "watermark", "buttons", "customtitle", "customesc"})
-            Modules.ALL.get(id).enabled = true;
+        for (String id : DEFAULT_ENABLED) {
+            Module mod = Modules.ALL.get(id);
+            if (mod != null) {
+                mod.enabled = true;
+            } else {
+                System.err.println("[Hypen] Varsayilan acik modul bulunamadi: " + id);
+            }
+        }
         if (!Files.exists(FILE)) {
             save();
             return;
         }
         boolean save = false;
         try {
-            JsonObject o = JsonParser.parseString(Files.readString(FILE)).getAsJsonObject();
-            if (o.has("serverUrl")) serverUrl = o.get("serverUrl").getAsString();
-            if (o.has("token")) token = o.get("token").getAsString();
+            JsonElement parsed = JsonParser.parseString(Files.readString(FILE));
+            if (!parsed.isJsonObject()) {
+                save();
+                return;
+            }
+            JsonObject o = parsed.getAsJsonObject();
+            if (hasNonNull(o, "serverUrl")) serverUrl = o.get("serverUrl").getAsString();
+            if (hasNonNull(o, "token")) token = o.get("token").getAsString();
             else save = true;
             Theme.accent = index(o, "accent", Theme.accent, Theme.ACCENT_NAMES.length);
             Theme.scale = index(o, "scale", Theme.scale, Theme.SCALES.length);
@@ -34,38 +49,49 @@ public final class Config {
             Theme.crosshair = index(o, "crosshair", Theme.crosshair, Theme.CROSSHAIRS.length);
             Theme.health = index(o, "health", Theme.health, Theme.HEALTHS.length);
             for (int i = 0; i < Waypoint.IDS.length; i++) {
-                if (!o.has(Waypoint.IDS[i])) continue;
-                JsonObject p = o.getAsJsonObject(Waypoint.IDS[i]);
-                Waypoint.POS[i] = new int[]{p.get("x").getAsInt(), p.get("y").getAsInt(), p.get("z").getAsInt()};
-                Waypoint.WORLDS[i] = p.get("world").getAsString();
-            }
-            JsonObject mods = o.getAsJsonObject("modules");
-            for (Module m : Modules.ALL.values()) {
-                if (!mods.has(m.id)) continue;
-                JsonObject j = mods.getAsJsonObject(m.id);
-                m.enabled = j.get("on").getAsBoolean();
-                if (j.has("key")) m.key = j.get("key").getAsInt();
-                if (j.has("color")) {
-                    m.color = index(j, "color", 0, Theme.COLOR_NAMES.length);
-                    m.size = index(j, "size", 2, Theme.SIZES.length);
-                    m.bg = j.get("bg").getAsBoolean();
-                    m.icon = j.get("icon").getAsBoolean();
-                    m.label = j.get("label").getAsBoolean();
+                String wpId = Waypoint.IDS[i];
+                if (!hasNonNull(o, wpId) || !o.get(wpId).isJsonObject()) continue;
+                JsonObject p = o.getAsJsonObject(wpId);
+                if (hasNonNull(p, "x") && hasNonNull(p, "y") && hasNonNull(p, "z")) {
+                    Waypoint.POS[i] = new int[]{p.get("x").getAsInt(), p.get("y").getAsInt(), p.get("z").getAsInt()};
                 }
-                if (o.has("layout")) {
-                    m.x = j.get("x").getAsInt();
-                    m.y = j.get("y").getAsInt();
+                if (hasNonNull(p, "world")) {
+                    Waypoint.WORLDS[i] = p.get("world").getAsString();
                 }
             }
-            // Yeni anahtar hemen yazılsın ki sonraki açılışta aynı kalsın
+            if (hasNonNull(o, "modules") && o.get("modules").isJsonObject()) {
+                JsonObject mods = o.getAsJsonObject("modules");
+                boolean hasLayout = hasNonNull(o, "layout");
+                for (Module m : Modules.ALL.values()) {
+                    if (!hasNonNull(mods, m.id) || !mods.get(m.id).isJsonObject()) continue;
+                    JsonObject j = mods.getAsJsonObject(m.id);
+                    if (hasNonNull(j, "on")) m.enabled = j.get("on").getAsBoolean();
+                    if (hasNonNull(j, "key")) m.key = j.get("key").getAsInt();
+                    if (hasNonNull(j, "color")) {
+                        m.color = index(j, "color", 0, Theme.COLOR_NAMES.length);
+                        m.size = index(j, "size", 2, Theme.SIZES.length);
+                        if (hasNonNull(j, "bg")) m.bg = j.get("bg").getAsBoolean();
+                        if (hasNonNull(j, "icon")) m.icon = j.get("icon").getAsBoolean();
+                        if (hasNonNull(j, "label")) m.label = j.get("label").getAsBoolean();
+                    }
+                    if (hasLayout && hasNonNull(j, "x") && hasNonNull(j, "y")) {
+                        m.x = j.get("x").getAsInt();
+                        m.y = j.get("y").getAsInt();
+                    }
+                }
+            }
             if (save) save();
         } catch (Exception e) {
             System.err.println("[Hypen] Ayar okunamadı: " + e);
         }
     }
 
+    private static boolean hasNonNull(JsonObject o, String key) {
+        return o.has(key) && !o.get(key).isJsonNull();
+    }
+
     private static int index(JsonObject o, String key, int fallback, int size) {
-        return o.has(key) ? Math.floorMod(o.get(key).getAsInt(), size) : fallback;
+        return hasNonNull(o, key) ? Math.floorMod(o.get(key).getAsInt(), size) : fallback;
     }
 
     public static void save() {
